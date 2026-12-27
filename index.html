@@ -744,31 +744,39 @@
       document.getElementById('fServings').value = 4;
     }
 
-    // ====== URL IMPORT (CORS-proxy + JSON-LD parser) ======
+// ====== URL IMPORT (Supabase Edge Function + JSON-LD parser) ======
     async function importFromUrl() {
       const url = document.getElementById('importUrl').value.trim();
       if (!url) return showToast('Indsæt et link først');
 
       showToast('Henter opskrift…');
-      const proxies = [
-        `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
-        `https://corsproxy.io/?${encodeURIComponent(url)}`
-      ];
+      const functionUrl = `${SUPABASE_URL}/functions/v1/rapid-processor`;
 
-      for (const p of proxies) {
-        try {
-          const res = await fetch(p);
-          if (!res.ok) continue;
-          const html = await res.text();
-          if (html && html.length > 200) {
-            fillFormFromHtml(html, url);
-            return;
-          }
-        } catch (err) {
-          console.warn('Proxy fejlede:', p, err);
+      try {
+        const res = await fetch(functionUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': SUPABASE_KEY,
+            'Authorization': `Bearer ${SUPABASE_KEY}`
+          },
+          body: JSON.stringify({ url })
+        });
+
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
         }
+
+        const data = await res.json();
+        if (!data || !data.html || data.html.length < 200) {
+          throw new Error('Ingen HTML modtaget');
+        }
+
+        fillFormFromHtml(data.html, url);
+      } catch (err) {
+        console.warn('Edge Function fejlede:', err);
+        showToast('Siden blokerede automatisk hentning. Brug feltet nedenfor.');
       }
-      showToast('Siden blokerede automatisk hentning. Brug feltet nedenfor.');
     }
 
     function parseRawInput() {
