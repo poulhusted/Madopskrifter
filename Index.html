@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Familiens Opskriftsbog</title>
+  <meta name="theme-color" content="#ea580c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Opskrifter" />
+
+  <!-- Supabase JS Client -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <style>
+    :root {
+      --primary: #ea580c;
+      --primary-hover: #c2410c;
+      --primary-soft: #ffedd5;
+      --bg: #faf9f7;
+      --card: #ffffff;
+      --text: #1c1917;
+      --muted: #78716c;
+      --border: #e7e5e4;
+      --danger: #dc2626;
+      --success: #16a34a;
+      --radius: 16px;
+      --shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+      --nav-height: 68px;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding-bottom: calc(var(--nav-height) + env(safe-area-inset-bottom) + 16px);
+    }
+
+    /* Header */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(250, 249, 247, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    header h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .sync-badge {
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #e7e5e4;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .sync-badge.ok { background: #dcfce7; color: #166534; }
+    .sync-badge.err { background: #fee2e2; color: #991b1b; }
+
+    /* Container */
+    main {
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 16px;
+    }
+
+    /* Search & Filter */
+    .search-box {
+      position: relative;
+      margin-bottom: 12px;
+    }
+    .search-box input {
+      width: 100%;
+      padding: 12px 16px 12px 42px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      font-size: 1rem;
+      outline: none;
+      box-shadow: var(--shadow);
+    }
+    .search-box input:focus { border-color: var(--primary); }
+    .search-box span {
+      position: absolute;
+      left: 14px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--muted);
+      font-size: 1.05rem;
+    }
+
+    .chips {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 6px;
+      margin-bottom: 14px;
+      scrollbar-width: none;
+    }
+    .chips::-webkit-scrollbar { display: none; }
+    .chip {
+      flex: 0 0 auto;
+      padding: 7px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chip.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+
+    /* Grid */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 14px;
+    }
+
+    .card {
+      background: var(--card);
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      overflow: hidden;
+      box-shadow: var(--shadow);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      transition: transform 0.12s ease;
+    }
+    .card:active { transform: scale(0.98); }
+
+    .card-img {
+      width: 100%;
+      height: 155px;
+      object-fit: cover;
+      background: linear-gradient(135deg, #ffedd5, #fed7aa);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 2.5rem;
+    }
+
+    .card-body { padding: 13px 14px; flex: 1; display: flex; flex-direction: column; gap: 6px; }
+    .card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .card-title { margin: 0; font-size: 1.05rem; font-weight: 700; line-height: 1.3; }
+    .fav-btn {
+      background: none;
+      border: none;
+      font-size: 1.25rem;
+      cursor: pointer;
+      padding: 0 2px;
+      line-height: 1;
+    }
+    .card-meta {
+      font-size: 0.82rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: auto;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 48px 16px;
+      color: var(--muted);
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 12px 18px;
+      border-radius: 12px;
+      border: none;
+      font-size: 0.96rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-secondary { background: #f5f5f4; color: var(--text); border: 1px solid var(--border); }
+    .btn-danger { background: #fee2e2; color: var(--danger); }
+    .btn-block { width: 100%; }
+
+    /* Views */
+    .view { display: none; }
+    .view.active { display: block; }
+
+    /* Forms */
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: var(--shadow);
+      margin-bottom: 16px;
+    }
+    .field { margin-bottom: 14px; }
+    .field label {
+      display: block;
+      font-size: 0.86rem;
+      font-weight: 700;
+      margin-bottom: 6px;
+      color: var(--text);
+    }
+    .field input, .field select, .field textarea {
+      width: 100%;
+      padding: 11px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      font-size: 0.96rem;
+      font-family: inherit;
+      background: #fff;
+    }
+    .field textarea { min-height: 110px; resize: vertical; line-height: 1.45; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+    /* Detail View */
+    .detail-hero {
+      width: 100%;
+      max-height: 280px;
+      object-fit: cover;
+      border-radius: var(--radius);
+      margin-bottom: 14px;
+      background: var(--primary-soft);
+    }
+    .detail-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+    .detail-header h2 { margin: 0 0 6px; font-size: 1.5rem; }
+    .servings-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      background: #f5f5f4;
+      padding: 6px 10px;
+      border-radius: 999px;
+      margin: 10px 0 16px;
+    }
+    .servings-bar button {
+      width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--border);
+      background: #fff; font-weight: 800; font-size: 1rem; cursor: pointer;
+    }
+    .ing-list { list-style: none; padding: 0; margin: 0; }
+    .ing-list li {
+      padding: 9px 0;
+      border-bottom: 1px solid #f5f5f4;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .ing-list li.done span { text-decoration: line-through; color: var(--muted); }
+    .ing-list input[type="checkbox"] { width: 19px; height: 19px; accent-color: var(--primary); }
+    .step-list { padding-left: 20px; margin: 0; }
+    .step-list li { margin-bottom: 12px; line-height: 1.55; }
+
+    .detail-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+
+    /* Bottom Navigation */
+    nav.bottom-nav {
+      position: fixed;
+      bottom: 0; left: 0; right: 0;
+      height: calc(var(--nav-height) + env(safe-area-inset-bottom));
+      padding-bottom: env(safe-area-inset-bottom);
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(10px);
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      z-index: 30;
+    }
+    nav.bottom-nav button {
+      background: none;
+      border: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    nav.bottom-nav button .ico { font-size: 1.3rem; }
+    nav.bottom-nav button.active { color: var(--primary); }
+
+    /* Toast */
+    #toast {
+      position: fixed;
+      top: calc(68px + env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%) translateY(-20px);
+      background: #1c1917;
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.25s ease;
+      z-index: 100;
+      white-space: nowrap;
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .helper-text { font-size: 0.84rem; color: var(--muted); line-height: 1.45; margin: 6px 0 0; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>🍳 Opskrifter</h1>
+    <span id="syncStatus" class="sync-badge">Forbinder…</span>
+  </header>
+
+  <div id="toast"></div>
+
+  <main>
+    <!-- 1. LISTE / FAVORITTER -->
+    <section id="view-list" class="view active">
+      <div class="search-box">
+        <span>🔍</span>
+        <input id="searchInput" type="search" placeholder="Søg efter opskrift eller ingrediens…" />
+      </div>
+      <div id="categoryChips" class="chips"></div>
+      <div id="recipeGrid" class="grid"></div>
+    </section>
+
+    <!-- 2. VIS OPSKRIFT -->
+    <section id="view-detail" class="view">
+      <button class="btn btn-secondary" style="margin-bottom: 14px;" onclick="goToView('list')">← Tilbage</button>
+      <div id="detailContent" class="panel"></div>
+    </section>
+
+    <!-- 3. OPRET / RET OPSKRIFT -->
+    <section id="view-form" class="view">
+      <div class="panel">
+        <h2 id="formHeading" style="margin-top:0;">Ny opskrift</h2>
+        <form id="recipeForm">
+          <input type="hidden" id="fId" />
+          <div class="field">
+            <label for="fTitle">Titel *</label>
+            <input id="fTitle" required placeholder="F.eks. Mormors frikadeller" />
+          </div>
+          <div class="row">
+            <div class="field">
+              <label for="fCategory">Kategori</label>
+              <select id="fCategory">
+                <option value="Aftensmad">Aftensmad</option>
+                <option value="Frokost">Frokost</option>
+                <option value="Morgenmad">Morgenmad</option>
+                <option value="Dessert & Bagværk">Dessert & Bagværk</option>
+                <option value="Salat & Tilbehør">Salat & Tilbehør</option>
+                <option value="Drikke">Drikke</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="fTime">Tid</label>
+              <input id="fTime" placeholder="F.eks. 35 min" />
+            </div>
+          </div>
+          <div class="row">
+            <div class="field">
+              <label for="fServings">Antal personer</label>
+              <input id="fServings" type="number" min="1" value="4" />
+            </div>
+            <div class="field">
+              <label for="fImage">Billede-URL (valgfri)</label>
+              <input id="fImage" type="url" placeholder="https://…" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="fSource">Kilde-link (valgfri)</label>
+            <input id="fSource" type="url" placeholder="https://…" />
+          </div>
+          <div class="field">
+            <label for="fIngredients">Ingredienser (én pr. linje)</label>
+            <textarea id="fIngredients" placeholder="500 g hakket svin og kalv&#10;1 løg&#10;2 dl mælk&#10;1 æg"></textarea>
+          </div>
+          <div class="field">
+            <label for="fInstructions">Fremgangsmåde (ét trin pr. linje)</label>
+            <textarea id="fInstructions" placeholder="Rør farsen sammen med salt og peber.&#10;Form frikadeller og steg i smør på panden."></textarea>
+          </div>
+          <div style="display:flex; gap:10px;">
+            <button type="submit" class="btn btn-primary" style="flex:1;">💾 Gem i familiedatabasen</button>
+            <button type="button" class="btn btn-secondary" onclick="resetForm(); goToView('list');">Annuller</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- 4. IMPORT & BACKUP -->
+    <section id="view-import" class="view">
+      <div class="panel">
+        <h2 style="margin-top:0;">Importer opskrift fra link</h2>
+        <p class="helper-text" style="margin-bottom:12px;">
+          Indsæt et link fra f.eks. Arla eller DK-Kogebogen. Virker det ikke direkte pga. sidens sikkerhed (CORS), kan du indsætte HTML eller tekst i feltet nedenfor.
+        </p>
+        <div class="field">
+          <label for="importUrl">Link til opskrift</label>
+          <input id="importUrl" type="url" placeholder="https://www.arla.dk/opskrifter/..." />
+        </div>
+        <button class="btn btn-primary btn-block" onclick="importFromUrl()">🌐 Hent fra link</button>
+
+        <hr style="border:none; border-top:1px solid var(--border); margin:18px 0;" />
+
+        <div class="field">
+          <label for="rawHtml">Manuel fallback: Indsæt sidens HTML eller kopieret tekst</label>
+          <textarea id="rawHtml" placeholder="Sæt sidens HTML eller opskriftstekst ind her…"></textarea>
+        </div>
+        <button class="btn btn-secondary btn-block" onclick="parseRawInput()">✨ Tolke og åbn i formular</button>
+      </div>
+
+      <div class="panel">
+        <h3 style="margin-top:0;">Backup & Eksport</h3>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button class="btn btn-secondary" onclick="exportJson()">⬇️ Download JSON-backup</button>
+          <button class="btn btn-secondary" onclick="loadRecipes()">🔄 Opdater fra Supabase</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav">
+    <button id="nav-list" class="active" onclick="showFavoritesOnly = false; goToView('list');">
+      <span class="ico">📖</span><span>Opskrifter</span>
+    </button>
+    <button id="nav-fav" onclick="showFavoritesOnly = true; goToView('list');">
+      <span class="ico">❤️</span><span>Favoritter</span>
+    </button>
+    <button id="nav-form" onclick="resetForm(); goToView('form');">
+      <span class="ico">➕</span><span>Tilføj</span>
+    </button>
+    <button id="nav-import" onclick="goToView('import');">
+      <span class="ico">📥</span><span>Importer</span>
+    </button>
+  </nav>
+
+  <script>
+    // ====== SUPABASE KONFIGURATION ======
+    const SUPABASE_URL = 'https://fsshrlzjykmbqrdfxcnn.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_zCfvXAleq4_ftX_NSdWBQw_0P2BTRYn';
+    const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    // ====== STATE ======
+    let recipes = [];
+    let selectedCategory = 'Alle';
+    let showFavoritesOnly = false;
+    let currentRecipe = null;
+    let currentServings = 4;
+
+    const CATEGORIES = ['Alle', 'Aftensmad', 'Frokost', 'Morgenmad', 'Dessert & Bagværk', 'Salat & Tilbehør', 'Drikke'];
+
+    // ====== INITIALISERING ======
+    window.addEventListener('DOMContentLoaded', () => {
+      renderChips();
+      document.getElementById('searchInput').addEventListener('input', renderList);
+      document.getElementById('recipeForm').addEventListener('submit', saveRecipe);
+      loadRecipes();
+    });
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      setTimeout(() => el.classList.remove('show'), 2600);
+    }
+
+    function setSyncStatus(state, text) {
+      const el = document.getElementById('syncStatus');
+      el.className = 'sync-badge ' + state;
+      el.textContent = text;
+    }
+
+    function goToView(name) {
+      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+      document.getElementById('view-' + name).classList.add('active');
+
+      document.querySelectorAll('nav.bottom-nav button').forEach(b => b.classList.remove('active'));
+      if (name === 'list') {
+        document.getElementById(showFavoritesOnly ? 'nav-fav' : 'nav-list').classList.add('active');
+        renderList();
+      } else if (name === 'form') {
+        document.getElementById('nav-form').classList.add('active');
+      } else if (name === 'import') {
+        document.getElementById('nav-import').classList.add('active');
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    // ====== SUPABASE CRUD ======
+    async function loadRecipes() {
+      setSyncStatus('', 'Henter…');
+      const { data, error } = await db
+        .from('recipes')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        console.error(error);
+        setSyncStatus('err', 'Forbindelsesfejl');
+        showToast('Kunne ikke hente fra Supabase: ' + error.message);
+        return;
+      }
+
+      recipes = data || [];
+      setSyncStatus('ok', `Synkroniseret (${recipes.length})`);
+      renderList();
+    }
+
+    async function saveRecipe(e) {
+      e.preventDefault();
+      const id = document.getElementById('fId').value || crypto.randomUUID();
+      const payload = {
+        id,
+        title: document.getElementById('fTitle').value.trim(),
+        category: document.getElementById('fCategory').value,
+        prep_time: document.getElementById('fTime').value.trim(),
+        servings: parseInt(document.getElementById('fServings').value, 10) || 4,
+        image_url: document.getElementById('fImage').value.trim(),
+        source_url: document.getElementById('fSource').value.trim(),
+        ingredients: document.getElementById('fIngredients').value.split('\n').map(s => s.trim()).filter(Boolean),
+        instructions: document.getElementById('fInstructions').value.split('\n').map(s => s.trim()).filter(Boolean)
+      };
+
+      const existing = recipes.find(r => r.id === id);
+      payload.is_favorite = existing ? existing.is_favorite : false;
+
+      const { error } = await db.from('recipes').upsert(payload);
+      if (error) {
+        console.error(error);
+        showToast('Fejl ved gem: ' + error.message);
+        return;
+      }
+
+      showToast(existing ? 'Opskrift opdateret!' : 'Opskrift gemt!');
+      resetForm();
+      await loadRecipes();
+      goToView('list');
+    }
+
+    async function toggleFavorite(e, id) {
+      e.stopPropagation();
+      const recipe = recipes.find(r => r.id === id);
+      if (!recipe) return;
+      const newVal = !recipe.is_favorite;
+
+      const { error } = await db.from('recipes').update({ is_favorite: newVal }).eq('id', id);
+      if (error) {
+        showToast('Kunne ikke opdatere favorit');
+        return;
+      }
+      recipe.is_favorite = newVal;
+      renderList();
+      if (currentRecipe && currentRecipe.id === id) renderDetail(recipe);
+    }
+
+    async function deleteRecipe(id) {
+      if (!confirm('Er du sikker på, at du vil slette denne opskrift for hele familien?')) return;
+      const { error } = await db.from('recipes').delete().eq('id', id);
+      if (error) {
+        showToast('Fejl ved sletning: ' + error.message);
+        return;
+      }
+      showToast('Opskrift slettet');
+      await loadRecipes();
+      goToView('list');
+    }
+
+    // ====== RENDERING ======
+    function renderChips() {
+      const container = document.getElementById('categoryChips');
+      container.innerHTML = CATEGORIES.map(cat =>
+        `<button class="chip ${cat === selectedCategory ? 'active' : ''}" onclick="selectedCategory='${cat}'; renderChips(); renderList();">${cat}</button>`
+      ).join('');
+    }
+
+    function renderList() {
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      const grid = document.getElementById('recipeGrid');
+
+      const filtered = recipes.filter(r => {
+        if (showFavoritesOnly && !r.is_favorite) return false;
+        if (selectedCategory !== 'Alle' && r.category !== selectedCategory) return false;
+        if (q) {
+          const inTitle = (r.title || '').toLowerCase().includes(q);
+          const inIng = (r.ingredients || []).some(i => i.toLowerCase().includes(q));
+          return inTitle || inIng;
+        }
+        return true;
+      });
+
+      if (!filtered.length) {
+        grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">
+          <div style="font-size:2.4rem; margin-bottom:8px;">🍽️</div>
+          <p>Ingen opskrifter fundet endnu.</p>
+          <button class="btn btn-primary" onclick="resetForm(); goToView('form');">➕ Opret den første opskrift</button>
+        </div>`;
+        return;
+      }
+
+      grid.innerHTML = filtered.map(r => {
+        const imgHtml = r.image_url
+          ? `<img class="card-img" src="${escapeAttr(r.image_url)}" alt="${escapeAttr(r.title)}" loading="lazy" onerror="this.outerHTML='<div class=card-img>🍲</div>'" />`
+          : `<div class="card-img">🍲</div>`;
+
+        return `<article class="card" onclick="openDetail('${r.id}')">
+          ${imgHtml}
+          <div class="card-body">
+            <div class="card-top">
+              <h3 class="card-title">${escapeHtml(r.title)}</h3>
+              <button class="fav-btn" aria-label="Favorit" onclick="toggleFavorite(event, '${r.id}')">${r.is_favorite ? '❤️' : '🤍'}</button>
+            </div>
+            <div class="card-meta">
+              <span>${escapeHtml(r.category || 'Andet')}</span>
+              ${r.prep_time ? `<span>⏱ ${escapeHtml(r.prep_time)}</span>` : ''}
+              <span>👥 ${r.servings || 4} pers.</span>
+            </div>
+          </div>
+        </article>`;
+      }).join('');
+    }
+
+    function openDetail(id) {
+      const r = recipes.find(x => x.id === id);
+      if (!r) return;
+      currentRecipe = r;
+      currentServings = r.servings || 4;
+      renderDetail(r);
+      goToView('detail');
+    }
+
+    function renderDetail(r) {
+      const ratio = currentServings / (r.servings || 4);
+      const hero = r.image_url
+        ? `<img class="detail-hero" src="${escapeAttr(r.image_url)}" alt="${escapeAttr(r.title)}" onerror="this.style.display='none'" />`
+        : '';
+
+      const ingredients = (r.ingredients || []).map(ing => {
+        const scaled = scaleIngredient(ing, ratio);
+        return `<li><input type="checkbox" onchange="this.parentElement.classList.toggle('done')" /><span>${escapeHtml(scaled)}</span></li>`;
+      }).join('');
+
+      const steps = (r.instructions || []).map(step => `<li>${escapeHtml(step)}</li>`).join('');
+
+      document.getElementById('detailContent').innerHTML = `
+        ${hero}
+        <div class="detail-header">
+          <div>
+            <h2>${escapeHtml(r.title)}</h2>
+            <div class="card-meta">
+              <span>${escapeHtml(r.category || '')}</span>
+              ${r.prep_time ? `<span>⏱ ${escapeHtml(r.prep_time)}</span>` : ''}
+            </div>
+          </div>
+          <button class="fav-btn" style="font-size:1.6rem;" onclick="toggleFavorite(event, '${r.id}')">${r.is_favorite ? '❤️' : '🤍'}</button>
+        </div>
+
+        <div class="servings-bar">
+          <button onclick="changeServings(-1)">−</button>
+          <strong>${currentServings} personer</strong>
+          <button onclick="changeServings(1)">+</button>
+        </div>
+
+        <h3>Ingredienser</h3>
+        <ul class="ing-list">${ingredients || '<li style="color:var(--muted)">Ingen ingredienser angivet.</li>'}</ul>
+
+        <h3 style="margin-top:20px;">Fremgangsmåde</h3>
+        <ol class="step-list">${steps || '<li style="color:var(--muted)">Ingen fremgangsmåde angivet.</li>'}</ol>
+
+        ${r.source_url ? `<p style="margin-top:16px;"><a href="${escapeAttr(r.source_url)}" target="_blank" rel="noopener" style="color:var(--primary); font-weight:600;">Åbn oprindelig kilde ↗</a></p>` : ''}
+
+        <div class="detail-actions">
+          <button class="btn btn-secondary" onclick="editRecipe('${r.id}')">✏️ Ret opskrift</button>
+          <button class="btn btn-danger" onclick="deleteRecipe('${r.id}')">🗑️ Slet</button>
+        </div>
+      `;
+    }
+
+    function changeServings(delta) {
+      if (!currentRecipe) return;
+      currentServings = Math.max(1, currentServings + delta);
+      renderDetail(currentRecipe);
+    }
+
+    function scaleIngredient(text, ratio) {
+      if (Math.abs(ratio - 1) < 0.001) return text;
+      return text.replace(/^(\d+(?:[.,]\d+)?)/, (m) => {
+        const num = parseFloat(m.replace(',', '.')) * ratio;
+        return Number.isInteger(num) ? num : num.toFixed(1).replace('.', ',');
+      });
+    }
+
+    function editRecipe(id) {
+      const r = recipes.find(x => x.id === id);
+      if (!r) return;
+      document.getElementById('formHeading').textContent = 'Ret opskrift';
+      document.getElementById('fId').value = r.id;
+      document.getElementById('fTitle').value = r.title || '';
+      document.getElementById('fCategory').value = r.category || 'Aftensmad';
+      document.getElementById('fTime').value = r.prep_time || '';
+      document.getElementById('fServings').value = r.servings || 4;
+      document.getElementById('fImage').value = r.image_url || '';
+      document.getElementById('fSource').value = r.source_url || '';
+      document.getElementById('fIngredients').value = (r.ingredients || []).join('\n');
+      document.getElementById('fInstructions').value = (r.instructions || []).join('\n');
+      goToView('form');
+    }
+
+    function resetForm() {
+      document.getElementById('formHeading').textContent = 'Ny opskrift';
+      document.getElementById('recipeForm').reset();
+      document.getElementById('fId').value = '';
+      document.getElementById('fServings').value = 4;
+    }
+
+    // ====== URL IMPORT (CORS-proxy + JSON-LD parser) ======
+    async function importFromUrl() {
+      const url = document.getElementById('importUrl').value.trim();
+      if (!url) return showToast('Indsæt et link først');
+
+      showToast('Henter opskrift…');
+      const proxies = [
+        `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
+        `https://corsproxy.io/?${encodeURIComponent(url)}`
+      ];
+
+      for (const p of proxies) {
+        try {
+          const res = await fetch(p);
+          if (!res.ok) continue;
+          const html = await res.text();
+          if (html && html.length > 200) {
+            fillFormFromHtml(html, url);
+            return;
+          }
+        } catch (err) {
+          console.warn('Proxy fejlede:', p, err);
+        }
+      }
+      showToast('Siden blokerede automatisk hentning. Brug feltet nedenfor.');
+    }
+
+    function parseRawInput() {
+      const raw = document.getElementById('rawHtml').value.trim();
+      if (!raw) return showToast('Indsæt HTML eller tekst først');
+      fillFormFromHtml(raw, document.getElementById('importUrl').value.trim());
+    }
+
+    function fillFormFromHtml(html, sourceUrl) {
+      resetForm();
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      let found = null;
+
+      doc.querySelectorAll('script[type="application/ld+json"]').forEach(s => {
+        if (found) return;
+        try {
+          const data = JSON.parse(s.textContent);
+          const list = Array.isArray(data) ? data : (data['@graph'] ? data['@graph'] : [data]);
+          found = list.find(item => {
+            const t = item['@type'];
+            return t === 'Recipe' || (Array.isArray(t) && t.includes('Recipe'));
+          });
+        } catch {}
+      });
+
+      if (found) {
+        document.getElementById('fTitle').value = found.name || '';
+        document.getElementById('fSource').value = sourceUrl || '';
+        document.getElementById('fImage').value = Array.isArray(found.image) ? found.image[0] : (found.image?.url || found.image || '');
+        document.getElementById('fIngredients').value = (found.recipeIngredient || []).join('\n');
+        const inst = found.recipeInstructions || [];
+        document.getElementById('fInstructions').value = (Array.isArray(inst) ? inst : [inst])
+          .map(x => typeof x === 'string' ? x : (x.text || '')).filter(Boolean).join('\n');
+        showToast('Opskrift fundet! Gennemse og gem.');
+      } else {
+        document.getElementById('fTitle').value = doc.querySelector('h1')?.textContent?.trim() || 'Importeret opskrift';
+        document.getElementById('fSource').value = sourceUrl || '';
+        document.getElementById('fIngredients').value = html.replace(/<[^>]+>/g, '\n').split('\n').map(s => s.trim()).filter(Boolean).slice(0, 40).join('\n');
+        showToast('Åbnet i formular – tilpas og gem.');
+      }
+      goToView('form');
+    }
+
+    function exportJson() {
+      const blob = new Blob([JSON.stringify(recipes, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `opskrifter-backup-${new Date().toISOString().slice(0,10)}.json`;
+      a.click();
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+    function escapeAttr(str) {
+      return escapeHtml(str);
+    }
+  </script>
+</body>
+</html>
