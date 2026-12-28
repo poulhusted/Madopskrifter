@@ -864,7 +864,7 @@
         doc.querySelector('h1')?.textContent ||
         doc.querySelector('meta[property="og:title"]')?.getAttribute('content')
       );
-
+/*
       const imgEl = propEl('image');
       const ogImg = doc.querySelector('meta[property="og:image"]')?.getAttribute('content') || '';
       const imgCandidate =
@@ -872,6 +872,26 @@
         imgEl?.getAttribute('src') ||
         imgEl?.querySelector('img')?.getAttribute('src') ||
         ogImg;
+*/
+      const imageCandidates = [
+        ...scope.querySelectorAll('[itemprop="image"]'),
+        ...doc.querySelectorAll('[itemprop="image"]')
+      ]
+        .flatMap(el => [
+          el.getAttribute('content'),
+          el.getAttribute('src'),
+          el.getAttribute('data-src'),
+          el.querySelector('img')?.getAttribute('src'),
+          el.querySelector('img')?.getAttribute('data-src')
+        ])
+        .concat([
+          doc.querySelector('meta[property="og:image"]')?.getAttribute('content'),
+          doc.querySelector('meta[name="twitter:image"]')?.getAttribute('content')
+        ])
+        .map(u => toAbsUrl(cleanLine(u)))
+        .filter(u => u && !/^data:/i.test(u));
+
+      const imgCandidate = imageCandidates[0] || '';
 
       const ingredients = [...scope.querySelectorAll('[itemprop="recipeIngredient"]')]
         .map(el => cleanLine(el.textContent))
