@@ -767,6 +767,11 @@
           throw new Error(`HTTP ${res.status}`);
         }
 
+        const data = await res.json();
+        if (!data || !data.html || data.html.length < 200) {
+          throw new Error('Ingen HTML modtaget');
+        }
+
 // ============= Test kode - Start
 
         const doc = new DOMParser().parseFromString(data.html, 'text/html');
@@ -779,12 +784,6 @@
         });
 
 // ============= Ny test kode - Slut
-
-        console.log('DK_TEST', {
-          status: data.status,
-          len: (data.html || '').length,
-          sample: (data.html || '').slice(0, 600)
-        });
 
         fillFormFromHtml(data.html, url);
       } catch (err) {
