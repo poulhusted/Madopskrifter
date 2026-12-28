@@ -790,15 +790,26 @@
       const doc = new DOMParser().parseFromString(html, 'text/html');
       let found = null;
 
+      // 1. Prøv at finde struktureret opskrift (JSON-LD)
       doc.querySelectorAll('script[type="application/ld+json"]').forEach(s => {
         if (found) return;
         try {
           const data = JSON.parse(s.textContent);
-          const list = Array.isArray(data) ? data : (data['@graph'] ? data['@graph'] : [data]);
-          found = list.find(item => {
-            const t = item['@type'];
-            return t === 'Recipe' || (Array.isArray(t) && t.includes('Recipe'));
-          });
+          const findRecipe = (obj) => {
+            if (!obj || typeof obj !== 'object') return null;
+            if (Array.isArray(obj)) {
+              for (const item of obj) {
+                const res = findRecipe(item);
+                if (res) return res;
+              }
+              return null;
+            }
+            const t = obj['@type'];
+            if (t === 'Recipe' || (Array.isArray(t) && t.includes('Recipe'))) return obj;
+            if (obj['@graph']) return findRecipe(obj['@graph']);
+            return null;
+          };
+          found = findRecipe(data);
         } catch {}
       });
 
@@ -812,9 +823,16 @@
           .map(x => typeof x === 'string' ? x : (x.text || '')).filter(Boolean).join('\n');
         showToast('Opskrift fundet! Gennemse og gem.');
       } else {
+        // 2. Fallback: Fjern script, style og noscript før vi læser teksten
+        doc.querySelectorAll('script, style, noscript, iframe, header, footer, nav').forEach(el => el.remove());
+
         document.getElementById('fTitle').value = doc.querySelector('h1')?.textContent?.trim() || 'Importeret opskrift';
         document.getElementById('fSource').value = sourceUrl || '';
-        document.getElementById('fIngredients').value = html.replace(/<[^>]+>/g, '\n').split('\n').map(s => s.trim()).filter(Boolean).slice(0, 40).join('\n');
+
+        const cleanText = (doc.body ? doc.body.innerText : doc.documentElement.textContent) || '';
+        const lines = cleanText.split('\n').map(s => s.trim()).filter(s => s.length > 2).slice(0, 40);
+
+        document.getElementById('fIngredients').value = lines.join('\n');
         showToast('Åbnet i formular – tilpas og gem.');
       }
       goToView('form');
