@@ -790,7 +790,7 @@
       const doc = new DOMParser().parseFromString(html, 'text/html');
       let found = null;
 
-      // 1. Prøv at finde struktureret opskrift (JSON-LD)
+      // 1. Prøv JSON-LD (virker på Arla, Madens Verden m.fl.)
       doc.querySelectorAll('script[type="application/ld+json"]').forEach(s => {
         if (found) return;
         try {
@@ -816,25 +816,70 @@
       if (found) {
         document.getElementById('fTitle').value = found.name || '';
         document.getElementById('fSource').value = sourceUrl || '';
-        document.getElementById('fImage').value = Array.isArray(found.image) ? found.image[0] : (found.image?.url || found.image || '');
+        document.getElementById('fImage').value = Array.isArray(found.image)
+          ? (found.image[0]?.url || found.image[0])
+          : (found.image?.url || found.image || '');
         document.getElementById('fIngredients').value = (found.recipeIngredient || []).join('\n');
         const inst = found.recipeInstructions || [];
         document.getElementById('fInstructions').value = (Array.isArray(inst) ? inst : [inst])
           .map(x => typeof x === 'string' ? x : (x.text || '')).filter(Boolean).join('\n');
         showToast('Opskrift fundet! Gennemse og gem.');
-      } else {
-        // 2. Fallback: Fjern script, style og noscript før vi læser teksten
-        doc.querySelectorAll('script, style, noscript, iframe, header, footer, nav').forEach(el => el.remove());
-
-        document.getElementById('fTitle').value = doc.querySelector('h1')?.textContent?.trim() || 'Importeret opskrift';
-        document.getElementById('fSource').value = sourceUrl || '';
-
-        const cleanText = (doc.body ? doc.body.innerText : doc.documentElement.textContent) || '';
-        const lines = cleanText.split('\n').map(s => s.trim()).filter(s => s.length > 2).slice(0, 40);
-
-        document.getElementById('fIngredients').value = lines.join('\n');
-        showToast('Åbnet i formular – tilpas og gem.');
+        goToView('form');
+        return;
       }
+
+      // 2. Prøv Microdata (itemprop) + Open Graph billede (ofte brugt på DK-Kogebogen m.fl.)
+      const microTitle = doc.querySelector('[itemprop="name"]')?.textContent?.trim()
+        || doc.querySelector('meta[property="og:title"]')?.getAttribute('content')?.trim()
+        || doc.querySelector('h1')?.textContent?.trim();
+
+      const microImage = doc.querySelector('[itemprop="image"]')?.getAttribute('src')
+        || doc.querySelector('[itemprop="image"]')?.getAttribute('content')
+        || doc.querySelector('meta[property="og:image"]')?.getAttribute('content')
+        || '';
+
+      const microIngredients = [...doc.querySelectorAll('[itemprop="recipeIngredient"], [itemprop="ingredients"]')]
+        .map(el => el.textContent.replace(/\s+/g, ' ').trim())
+        .filter(Boolean);
+
+      const microInstructions = [...doc.querySelectorAll('[itemprop="recipeInstructions"] li, [itemprop="recipeInstructions"] p, [itemprop="recipeInstructions"]')]
+        .map(el => el.textContent.replace(/\s+/g, ' ').trim())
+        .filter((val, idx, arr) => val && arr.indexOf(val) === idx);
+
+      if (microIngredients.length > 0 || microInstructions.length > 0) {
+        document.getElementById('fTitle').value = microTitle || 'Importeret opskrift';
+        document.getElementById('fSource').value = sourceUrl || '';
+        document.getElementById('fImage').value = microImage;
+        document.getElementById('fIngredients').value = microIngredients.join('\n');
+        document.getElementById('fInstructions').value = microInstructions.join('\n');
+        showToast('Opskrift fundet via sidens struktur!');
+        goToView('form');
+        return;
+      }
+
+      // 3. Sidste fallback: Rens HTML og del op ved "Ingredienser" og "Fremgangsmåde"
+      doc.querySelectorAll('script, style, noscript, iframe, header, footer, nav, aside, .cookie, #cookie').forEach(el => el.remove());
+
+      document.getElementById('fTitle').value = microTitle || 'Importeret opskrift';
+      document.getElementById('fSource').value = sourceUrl || '';
+      document.getElementById('fImage').value = microImage;
+
+      const lines = ((doc.body ? doc.body.innerText : doc.documentElement.textContent) || '')
+        .split('\n')
+        .map(s => s.trim())
+        .filter(s => s.length > 1);
+
+      const ingIdx = lines.findIndex(l => /^ingredienser$/i.test(l));
+      const instIdx = lines.findIndex(l => /^(fremgangsmåde|sådan gør du|tilberedning|opschrift|opskrift)$/i.test(l));
+
+      if (ingIdx !== -1 && instIdx !== -1 && instIdx > ingIdx) {
+        document.getElementById('fIngredients').value = lines.slice(ingIdx + 1, instIdx).join('\n');
+        document.getElementById('fInstructions').value = lines.slice(instIdx + 1, instIdx + 25).join('\n');
+      } else {
+        document.getElementById('fIngredients').value = lines.slice(0, 35).join('\n');
+      }
+
+      showToast('Åbnet i formular – tilpas og gem.');
       goToView('form');
     }
 
