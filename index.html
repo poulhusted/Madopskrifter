@@ -772,6 +772,12 @@
           throw new Error('Ingen HTML modtaget');
         }
 
+        console.log('DK_TEST', {
+          status: data.status,
+          len: (data.html || '').length,
+          sample: (data.html || '').slice(0, 600)
+        });
+
         fillFormFromHtml(data.html, url);
       } catch (err) {
         console.warn('Edge Function fejlede:', err);
