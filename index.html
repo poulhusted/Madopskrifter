@@ -865,15 +865,7 @@
         doc.querySelector('h1')?.textContent ||
         doc.querySelector('meta[property="og:title"]')?.getAttribute('content')
       );
-/*
-      const imgEl = propEl('image');
-      const ogImg = doc.querySelector('meta[property="og:image"]')?.getAttribute('content') || '';
-      const imgCandidate =
-        imgEl?.getAttribute('content') ||
-        imgEl?.getAttribute('src') ||
-        imgEl?.querySelector('img')?.getAttribute('src') ||
-        ogImg;
-*/
+
       const imageCandidates = [
         ...scope.querySelectorAll('[itemprop="image"]'),
         ...doc.querySelectorAll('[itemprop="image"]')
@@ -893,6 +885,10 @@
         .filter(u => u && !/^data:/i.test(u));
 
       const imgCandidate = imageCandidates[0] || '';
+
+      const ogImage = doc.querySelector('meta[property="og:image"]')?.getAttribute('content') || '';
+      const finalImage = toAbsUrl(cleanLine(imgCandidate || ogImage));
+      document.getElementById('fImage').value = finalImage; //Skal flyttes ned til de andre felter
 
       const ingredients = [...scope.querySelectorAll('[itemprop="recipeIngredient"]')]
         .map(el => cleanLine(el.textContent))
@@ -920,7 +916,7 @@
 
       document.getElementById('fTitle').value = title || 'Importeret opskrift';
       document.getElementById('fSource').value = sourceUrl || '';
-      document.getElementById('fImage').value = toAbsUrl(imgCandidate);
+      //document.getElementById('fImage').value = toAbsUrl(imgCandidate);
       document.getElementById('fIngredients').value = ingredients.join('\n');
       document.getElementById('fInstructions').value = instructions.join('\n');
 
