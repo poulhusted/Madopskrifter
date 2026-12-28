@@ -767,10 +767,18 @@
           throw new Error(`HTTP ${res.status}`);
         }
 
-        const data = await res.json();
-        if (!data || !data.html || data.html.length < 200) {
-          throw new Error('Ingen HTML modtaget');
-        }
+// ============= Test kode - Start
+
+        const doc = new DOMParser().parseFromString(data.html, 'text/html');
+        console.log('DK_STRUCT', {
+          ldCount: doc.querySelectorAll('script[type="application/ld+json"]').length,
+          ldTypes: [...doc.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent.slice(0, 120)),
+          itemprops: [...new Set([...doc.querySelectorAll('[itemprop]')].map(el => el.getAttribute('itemprop')))],
+          ogImage: doc.querySelector('meta[property="og:image"]')?.getAttribute('content') || '',
+          headings: [...doc.querySelectorAll('h1,h2,h3,h4')].map(h => h.textContent.trim()).filter(Boolean).slice(0, 20)
+        });
+
+// ============= Ny test kode - Slut
 
         console.log('DK_TEST', {
           status: data.status,
