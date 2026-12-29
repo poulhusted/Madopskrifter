@@ -553,6 +553,16 @@
         instructions: document.getElementById('fInstructions').value.split('\n').map(s => s.trim()).filter(Boolean)
       };
 
+      // Gem en kopi af billedet i Supabase Storage. Fejler det, beholdes den oprindelige adresse.
+      if (payload.image_url.startsWith('http') && !payload.image_url.startsWith(SUPABASE_URL)) {
+        showToast('Gemmer billede…');
+        const { data, error: imgError } = await db.functions.invoke('rapid-processor', {
+          body: { imageUrl: payload.image_url }
+        });
+        if (data?.publicUrl) payload.image_url = data.publicUrl;
+        else console.warn('Billedet blev ikke kopieret:', imgError || data);
+      }
+
       const existing = recipes.find(r => r.id === id);
       payload.is_favorite = existing ? existing.is_favorite : false;
 
