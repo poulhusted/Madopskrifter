@@ -3,10 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Min Opskriftsbog</title>
+  <title>Familiens Opskriftsbog</title>
   <meta name="theme-color" content="#ea580c" />
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Opskrifter" />
 
@@ -632,7 +631,7 @@
 
       grid.innerHTML = filtered.map(r => {
         const imgHtml = r.image_url
-          ? `<img class="card-img" src="${escapeAttr(r.image_url)}" alt="${escapeAttr(r.title)}" loading="lazy" onerror="this.outerHTML='<div class=card-img>🍲</div>'" />`
+          ? `<img class="card-img" src="${escapeAttr(r.image_url)}" alt="${escapeAttr(r.title)}" loading="lazy" referrerpolicy="no-referrer" onerror="imgFallback(this)" />`
           : `<div class="card-img">🍲</div>`;
 
         return `<article class="card" onclick="openDetail('${r.id}')">
@@ -664,7 +663,7 @@
     function renderDetail(r) {
       const ratio = currentServings / (r.servings || 4);
       const hero = r.image_url
-        ? `<img class="detail-hero" src="${escapeAttr(r.image_url)}" alt="${escapeAttr(r.title)}" onerror="this.style.display='none'" />`
+        ? `<img class="detail-hero" src="${escapeAttr(r.image_url)}" alt="${escapeAttr(r.title)}" referrerpolicy="no-referrer" onerror="imgFallback(this)" />`
         : '';
 
       const ingredients = (r.ingredients || []).map(ing => {
@@ -773,19 +772,6 @@
           throw new Error('Ingen HTML modtaget');
         }
 
-// ============= Test kode - Start
-
-        const doc = new DOMParser().parseFromString(data.html, 'text/html');
-        console.log('DK_STRUCT', {
-          ldCount: doc.querySelectorAll('script[type="application/ld+json"]').length,
-          ldTypes: [...doc.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent.slice(0, 120)),
-          itemprops: [...new Set([...doc.querySelectorAll('[itemprop]')].map(el => el.getAttribute('itemprop')))],
-          ogImage: doc.querySelector('meta[property="og:image"]')?.getAttribute('content') || '',
-          headings: [...doc.querySelectorAll('h1,h2,h3,h4')].map(h => h.textContent.trim()).filter(Boolean).slice(0, 20)
-        });
-
-// ============= Ny test kode - Slut
-
         fillFormFromHtml(data.html, url);
       } catch (err) {
         console.warn('Edge Function fejlede:', err);
@@ -799,23 +785,54 @@
       fillFormFromHtml(raw, document.getElementById('importUrl').value.trim());
     }
 
+    // Finder opskriftens billede og gør adressen komplet (https://…)
+    function findImage(doc, sourceUrl, jsonImage) {
+      const first = Array.isArray(jsonImage) ? jsonImage[0] : jsonImage;
+      const candidates = [typeof first === 'string' ? first : first?.url];
+
+      const attrs = el => el && (el.getAttribute('data-src') || el.getAttribute('src')
+        || el.getAttribute('content') || el.getAttribute('href'));
+
+      doc.querySelectorAll('[itemprop="image"]').forEach(el =>
+        candidates.push(attrs(el) || attrs(el.querySelector('img'))));
+      // DK-Kogebogens egne opskriftsfotos
+      doc.querySelectorAll('img[src*="billeder-opskrifter"], img[data-src*="billeder-opskrifter"]')
+        .forEach(el => candidates.push(attrs(el)));
+      candidates.push(
+        doc.querySelector('meta[property="og:image"]')?.getAttribute('content'),
+        doc.querySelector('link[rel="image_src"]')?.getAttribute('href')
+      );
+
+      for (const c of candidates) {
+        if (!c || c.startsWith('data:') || /logo|sprite|spacer|blank\./i.test(c)) continue;
+        try {
+          // Relative stier skal tolkes ud fra opskriftens side, ikke din GitHub-side
+          return new URL(c.trim(), sourceUrl || undefined).href.replace(/^http:/, 'https:');
+        } catch {}
+      }
+      return '';
+    }
+
+    // Hvis billedet ikke kan hentes direkte, prøv én gang via en billedproxy
+    function imgFallback(img) {
+      if (!img.dataset.proxied) {
+        img.dataset.proxied = '1';
+        img.src = 'https://images.weserv.nl/?url=' + encodeURIComponent(img.getAttribute('src'));
+      } else if (img.classList.contains('card-img')) {
+        img.outerHTML = '<div class="card-img">🍲</div>';
+      } else {
+        img.style.display = 'none';
+      }
+    }
+
     function fillFormFromHtml(html, sourceUrl) {
       resetForm();
       const doc = new DOMParser().parseFromString(html, 'text/html');
+      let found = null;
 
-      // Fjern støj-elementer tidligt
-      doc.querySelectorAll('script:not([type="application/ld+json"]), style, noscript, iframe, nav, footer').forEach(el => el.remove());
-
-      const cleanLine = (str) => String(str || '').replace(/\s+/g, ' ').trim();
-      const toAbsUrl = (u) => {
-        if (!u) return '';
-        try { return new URL(u, sourceUrl).href; } catch { return u; }
-      };
-
-      // 1. Prøv JSON-LD kun hvis det faktisk er en Recipe
-      let recipeLd = null;
+      // 1. Prøv JSON-LD (virker på Arla, Madens Verden m.fl.)
       doc.querySelectorAll('script[type="application/ld+json"]').forEach(s => {
-        if (recipeLd) return;
+        if (found) return;
         try {
           const data = JSON.parse(s.textContent);
           const findRecipe = (obj) => {
@@ -832,99 +849,72 @@
             if (obj['@graph']) return findRecipe(obj['@graph']);
             return null;
           };
-          recipeLd = findRecipe(data);
+          found = findRecipe(data);
         } catch {}
       });
 
-      if (recipeLd) {
-        const imgRaw = Array.isArray(recipeLd.image)
-          ? (recipeLd.image[0]?.url || recipeLd.image[0])
-          : (recipeLd.image?.url || recipeLd.image || '');
-        const instRaw = recipeLd.recipeInstructions || [];
-        const instructions = (Array.isArray(instRaw) ? instRaw : [instRaw])
-          .map(x => typeof x === 'string' ? x : (x?.text || x?.name || ''))
-          .map(cleanLine)
-          .filter(Boolean);
-
-        document.getElementById('fTitle').value = cleanLine(recipeLd.name);
+      if (found) {
+        document.getElementById('fTitle').value = found.name || '';
         document.getElementById('fSource').value = sourceUrl || '';
-        document.getElementById('fImage').value = toAbsUrl(imgRaw);
-        document.getElementById('fIngredients').value = (recipeLd.recipeIngredient || []).map(cleanLine).filter(Boolean).join('\n');
-        document.getElementById('fInstructions').value = instructions.join('\n');
-        showToast('Opskrift hentet (JSON-LD). Tjek og gem.');
+        document.getElementById('fImage').value = findImage(doc, sourceUrl, found.image);
+        document.getElementById('fIngredients').value = (found.recipeIngredient || []).join('\n');
+        const inst = found.recipeInstructions || [];
+        document.getElementById('fInstructions').value = (Array.isArray(inst) ? inst : [inst])
+          .map(x => typeof x === 'string' ? x : (x.text || '')).filter(Boolean).join('\n');
+        showToast('Opskrift fundet! Gennemse og gem.');
         goToView('form');
         return;
       }
 
-      // 2. Microdata (DK-Kogebogen m.fl.)
-      const scope = doc.querySelector('[itemtype*="Recipe"]') || doc;
-      const propEl = (name) => scope.querySelector(`[itemprop="${name}"]`);
+      // 2. Prøv Microdata (itemprop) + Open Graph billede (ofte brugt på DK-Kogebogen m.fl.)
+      const microTitle = doc.querySelector('[itemprop="name"]')?.textContent?.trim()
+        || doc.querySelector('meta[property="og:title"]')?.getAttribute('content')?.trim()
+        || doc.querySelector('h1')?.textContent?.trim();
 
-      const title = cleanLine(
-        propEl('name')?.textContent ||
-        doc.querySelector('h1')?.textContent ||
-        doc.querySelector('meta[property="og:title"]')?.getAttribute('content')
-      );
+      const microImage = findImage(doc, sourceUrl);
 
-      const imageCandidates = [
-        ...scope.querySelectorAll('[itemprop="image"]'),
-        ...doc.querySelectorAll('[itemprop="image"]')
-      ]
-        .flatMap(el => [
-          el.getAttribute('content'),
-          el.getAttribute('src'),
-          el.getAttribute('data-src'),
-          el.querySelector('img')?.getAttribute('src'),
-          el.querySelector('img')?.getAttribute('data-src')
-        ])
-        .concat([
-          doc.querySelector('meta[property="og:image"]')?.getAttribute('content'),
-          doc.querySelector('meta[name="twitter:image"]')?.getAttribute('content')
-        ])
-        .map(u => toAbsUrl(cleanLine(u)))
-        .filter(u => u && !/^data:/i.test(u));
-
-      const imgCandidate = imageCandidates[0] || '';
-
-      const ogImage = doc.querySelector('meta[property="og:image"]')?.getAttribute('content') || '';
-      const finalImage = toAbsUrl(cleanLine(imgCandidate || ogImage));
-      document.getElementById('fImage').value = finalImage; //Skal flyttes ned til de andre felter
-
-      const ingredients = [...scope.querySelectorAll('[itemprop="recipeIngredient"]')]
-        .map(el => cleanLine(el.textContent))
+      const microIngredients = [...doc.querySelectorAll('[itemprop="recipeIngredient"], [itemprop="ingredients"]')]
+        .map(el => el.textContent.replace(/\s+/g, ' ').trim())
         .filter(Boolean);
 
-      const instContainer = propEl('recipeInstructions');
-      let instructions = [];
-      if (instContainer) {
-        const items = [...instContainer.querySelectorAll('li, p, [itemprop="text"]')];
-        if (items.length > 0) {
-          instructions = items.map(el => cleanLine(el.textContent)).filter(Boolean);
-        } else {
-          instructions = (instContainer.textContent || '')
-            .split(/\r?\n+/)
-            .map(cleanLine)
-            .filter(Boolean);
-        }
+      const microInstructions = [...doc.querySelectorAll('[itemprop="recipeInstructions"] li, [itemprop="recipeInstructions"] p, [itemprop="recipeInstructions"]')]
+        .map(el => el.textContent.replace(/\s+/g, ' ').trim())
+        .filter((val, idx, arr) => val && arr.indexOf(val) === idx);
+
+      if (microIngredients.length > 0 || microInstructions.length > 0) {
+        document.getElementById('fTitle').value = microTitle || 'Importeret opskrift';
+        document.getElementById('fSource').value = sourceUrl || '';
+        document.getElementById('fImage').value = microImage;
+        document.getElementById('fIngredients').value = microIngredients.join('\n');
+        document.getElementById('fInstructions').value = microInstructions.join('\n');
+        showToast('Opskrift fundet via sidens struktur!');
+        goToView('form');
+        return;
       }
 
-      const yieldText = cleanLine(propEl('recipeYield')?.textContent || '');
-      const servingsMatch = yieldText.match(/\d+/);
-      if (servingsMatch) {
-        document.getElementById('fServings').value = servingsMatch[0];
-      }
+      // 3. Sidste fallback: Rens HTML og del op ved "Ingredienser" og "Fremgangsmåde"
+      doc.querySelectorAll('script, style, noscript, iframe, header, footer, nav, aside, .cookie, #cookie').forEach(el => el.remove());
 
-      document.getElementById('fTitle').value = title || 'Importeret opskrift';
+      document.getElementById('fTitle').value = microTitle || 'Importeret opskrift';
       document.getElementById('fSource').value = sourceUrl || '';
-      //document.getElementById('fImage').value = toAbsUrl(imgCandidate);
-      document.getElementById('fIngredients').value = ingredients.join('\n');
-      document.getElementById('fInstructions').value = instructions.join('\n');
+      document.getElementById('fImage').value = microImage;
 
-      if (ingredients.length || instructions.length) {
-        showToast('Opskrift hentet! Tjek og gem.');
+      const lines = ((doc.body ? doc.body.innerText : doc.documentElement.textContent) || '')
+        .split('\n')
+        .map(s => s.trim())
+        .filter(s => s.length > 1);
+
+      const ingIdx = lines.findIndex(l => /^ingredienser$/i.test(l));
+      const instIdx = lines.findIndex(l => /^(fremgangsmåde|sådan gør du|tilberedning|opschrift|opskrift)$/i.test(l));
+
+      if (ingIdx !== -1 && instIdx !== -1 && instIdx > ingIdx) {
+        document.getElementById('fIngredients').value = lines.slice(ingIdx + 1, instIdx).join('\n');
+        document.getElementById('fInstructions').value = lines.slice(instIdx + 1, instIdx + 25).join('\n');
       } else {
-        showToast('Kunne ikke finde ingredienser/trin automatisk.');
+        document.getElementById('fIngredients').value = lines.slice(0, 35).join('\n');
       }
+
+      showToast('Åbnet i formular – tilpas og gem.');
       goToView('form');
     }
 
