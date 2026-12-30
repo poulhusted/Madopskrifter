@@ -281,6 +281,9 @@
     .ing-list input[type="checkbox"] { width: 19px; height: 19px; accent-color: var(--primary); }
     .step-list { padding-left: 20px; margin: 0; }
     .step-list li { margin-bottom: 12px; line-height: 1.55; }
+    .ing-list li.group, .step-list li.group { font-weight: 700; margin-top: 16px; }
+    .step-list li.group { list-style: none; counter-increment: list-item 0; margin-left: -20px; }
+    .video { width: 100%; aspect-ratio: 16 / 9; border: 0; margin-bottom: 16px; }
 
     .detail-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
 
@@ -398,6 +401,10 @@
               <label for="fImage">Billede-URL (valgfri)</label>
               <input id="fImage" type="url" placeholder="https://…" />
             </div>
+          </div>
+          <div class="field">
+            <label for="fVideo">Video-link (valgfri)</label>
+            <input id="fVideo" type="url" placeholder="https://youtube.com/…" />
           </div>
           <div class="field">
             <label for="fSource">Kilde-link (valgfri)</label>
@@ -564,6 +571,8 @@
       }
 
       const existing = recipes.find(r => r.id === id);
+      const video = document.getElementById('fVideo').value.trim();
+      if (video || existing?.video_url) payload.video_url = video;
       payload.is_favorite = existing ? existing.is_favorite : false;
 
       const { error } = await db.from('recipes').upsert(payload);
@@ -677,11 +686,14 @@
         : '';
 
       const ingredients = (r.ingredients || []).map(ing => {
+        if (ing.startsWith('## ')) return `<li class="group">${escapeHtml(ing.slice(3))}</li>`;
         const scaled = scaleIngredient(ing, ratio);
         return `<li><input type="checkbox" onchange="this.parentElement.classList.toggle('done')" /><span>${escapeHtml(scaled)}</span></li>`;
       }).join('');
 
-      const steps = (r.instructions || []).map(step => `<li>${escapeHtml(step)}</li>`).join('');
+      const steps = (r.instructions || []).map(step => step.startsWith('## ')
+        ? `<li class="group">${escapeHtml(step.slice(3))}</li>`
+        : `<li>${escapeHtml(step)}</li>`).join('');
 
       document.getElementById('detailContent').innerHTML = `
         ${hero}
@@ -706,6 +718,7 @@
         <ul class="ing-list">${ingredients || '<li style="color:var(--muted)">Ingen ingredienser angivet.</li>'}</ul>
 
         <h3 style="margin-top:20px;">Fremgangsmåde</h3>
+        ${videoHtml(r.video_url)}
         <ol class="step-list">${steps || '<li style="color:var(--muted)">Ingen fremgangsmåde angivet.</li>'}</ol>
 
         ${r.source_url ? `<p style="margin-top:16px;"><a href="${escapeAttr(r.source_url)}" target="_blank" rel="noopener" style="color:var(--primary); font-weight:600;">Åbn oprindelig kilde ↗</a></p>` : ''}
@@ -742,12 +755,14 @@
       document.getElementById('fServings').value = r.servings || 4;
       document.getElementById('fImage').value = r.image_url || '';
       document.getElementById('fSource').value = r.source_url || '';
+      document.getElementById('fVideo').value = r.video_url || '';
       document.getElementById('fIngredients').value = (r.ingredients || []).join('\n');
       document.getElementById('fInstructions').value = (r.instructions || []).join('\n');
       goToView('form');
     }
 
     function resetForm() {
+      document.getElementById('fVideo').value = '';
       document.getElementById('formHeading').textContent = 'Ny opskrift';
       document.getElementById('recipeForm').reset();
       document.getElementById('fId').value = '';
@@ -835,6 +850,97 @@
       }
     }
 
+    // ---- Grupper, trin og video. Overskrifter gemmes som linjer der starter med "## " ----
+    const squash = t => (t || '').replace(/\s+/g, ' ').trim();
+
+    // Tekst delt i linjer ved <br> og afsnit; underoverskrifter får "## "
+    function toLines(html) {
+      const marked = String(html || '').replace(/\r?\n/g, ' ')
+        .replace(/<h[2-6][^>]*>/gi, '\n## ')
+        .replace(/<br\s*\/?>|<\/(p|li|div|h[2-6])>/gi, '$&\n');
+      const text = new DOMParser().parseFromString(marked, 'text/html').body.textContent;
+      return text.split('\n').map(squash).filter(l => l && l !== '##'
+        && !/^(## )?(fremgangsmåde|sådan gør du|tilberedning):?$/i.test(l));
+    }
+
+    // JSON-LD: trin kan være tekst, HowToStep eller HowToSection med trin indeni
+    function flattenSteps(x) {
+      if (!x) return [];
+      if (typeof x === 'string') return toLines(x);
+      if (Array.isArray(x)) return x.flatMap(flattenSteps);
+      if (x.itemListElement) {
+        const sub = flattenSteps(x.itemListElement);
+        return x.name ? ['## ' + squash(x.name), ...sub] : sub;
+      }
+      return toLines(x.text || x.name);
+    }
+
+    // Indsætter gruppenavne fra sidens HTML, men kun hvis antallet af ingredienser passer
+    function groupIngredients(doc, list) {
+      const rules = [
+        ['.wprm-recipe-ingredient-group', g => g.querySelector('.wprm-recipe-group-name'), g => g.querySelectorAll('li')],
+        ['.c-recipe__ingredients-group', g => g.querySelector('h3'), g => g.querySelectorAll('tr')]
+      ];
+      for (const [selector, title, items] of rules) {
+        const groups = [...doc.querySelectorAll(selector)].map(g =>
+          ({ name: squash(title(g)?.textContent), count: items(g).length }));
+        if (!groups.length || groups.reduce((n, g) => n + g.count, 0) !== list.length) continue;
+        let i = 0;
+        return groups.flatMap(g => [...(g.name ? ['## ' + g.name] : []), ...list.slice(i, i += g.count)]);
+      }
+      return list;
+    }
+
+    function findVideo(doc, sourceUrl, video) {
+      const v = [].concat(video || [])[0];
+      const urls = [v?.embedUrl, v?.contentUrl,
+        ...[...doc.querySelectorAll('iframe')].map(f => f.getAttribute('data-src') || f.getAttribute('src'))];
+      const player = urls.find(u => u && /youtube|youtu\.be|vimeo/i.test(u));
+      if (player) return player.replace(/^\/\//, 'https://');
+      // Anden afspiller: link til originalsiden
+      return (v || doc.querySelector('.wprm-recipe-video')) ? (sourceUrl || '') : '';
+    }
+
+    function videoHtml(url) {
+      if (!/^https?:\/\//i.test(url || '')) return '';
+      const yt = url.match(/(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:embed\/|watch\?v=|shorts\/))([\w-]{11})/);
+      const vimeo = url.match(/vimeo\.com\/(?:video\/)?(\d+)/);
+      const src = yt ? 'https://www.youtube-nocookie.com/embed/' + yt[1]
+        : vimeo ? 'https://player.vimeo.com/video/' + vimeo[1] : '';
+      return src
+        ? `<iframe class="video" src="${src}" title="Video" allow="fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>`
+        : `<p><a href="${escapeAttr(url)}" target="_blank" rel="noopener">▶ Se video på originalsiden</a></p>`;
+    }
+
+    // Sider uden JSON-LD: itemprop (Valdemarsro, DK-Kogebogen, Webopskrifter) og Frederikke Wærens
+    function parseHtmlRecipe(doc) {
+      const fw = doc.querySelector('.recipe__components-ingredients');
+      if (fw) {
+        return {
+          title: squash(doc.querySelector('h1')?.textContent),
+          ingredients: [...fw.querySelectorAll('.recipe__component-headline, .recipe__ingredients li')]
+            .map(el => (el.matches('li') ? '' : '## ') + squash(el.textContent)),
+          instructions: [...doc.querySelectorAll('.recipe__procedure p')].flatMap(el => {
+            const strong = squash(el.querySelector('strong')?.textContent);
+            return strong && strong === squash(el.textContent) ? ['## ' + strong] : toLines(el.innerHTML);
+          })
+        };
+      }
+      const ingredients = [...doc.querySelectorAll('[itemprop="recipeIngredient"], [itemprop="ingredients"], li.ingredient-header')]
+        .map(el => (el.matches('.ingredient-header') ? '## ' : '') + squash(el.textContent))
+        .filter(t => t && t !== '## ');
+      // Kun de yderste elementer, så trin ikke kommer med to gange
+      const instructions = [...doc.querySelectorAll('[itemprop="recipeInstructions"]')]
+        .filter(el => !el.parentElement.closest('[itemprop="recipeInstructions"]'))
+        .flatMap(el => toLines(el.innerHTML));
+      const named = [...doc.querySelectorAll('[itemtype*="Recipe"] [itemprop="name"]')]
+        .find(el => el.parentElement.closest('[itemscope]')?.matches('[itemtype*="Recipe"]'));
+      return {
+        title: squash(named?.textContent || doc.querySelector('h1')?.textContent),
+        ingredients, instructions
+      };
+    }
+
     function fillFormFromHtml(html, sourceUrl) {
       resetForm();
       const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -844,7 +950,7 @@
       doc.querySelectorAll('script[type="application/ld+json"]').forEach(s => {
         if (found) return;
         try {
-          const data = JSON.parse(s.textContent);
+          const data = JSON.parse(s.textContent.replace(/[\u0000-\u001f]+/g, ' '));
           const findRecipe = (obj) => {
             if (!obj || typeof obj !== 'object') return null;
             if (Array.isArray(obj)) {
@@ -867,10 +973,10 @@
         document.getElementById('fTitle').value = found.name || '';
         document.getElementById('fSource').value = sourceUrl || '';
         document.getElementById('fImage').value = findImage(doc, sourceUrl, found.image);
-        document.getElementById('fIngredients').value = (found.recipeIngredient || []).join('\n');
-        const inst = found.recipeInstructions || [];
-        document.getElementById('fInstructions').value = (Array.isArray(inst) ? inst : [inst])
-          .map(x => typeof x === 'string' ? x : (x.text || '')).filter(Boolean).join('\n');
+        document.getElementById('fIngredients').value =
+          groupIngredients(doc, [].concat(found.recipeIngredient || []).map(squash)).join('\n');
+        document.getElementById('fInstructions').value = flattenSteps(found.recipeInstructions).join('\n');
+        document.getElementById('fVideo').value = findVideo(doc, sourceUrl, found.video);
         showToast('Opskrift fundet! Gennemse og gem.');
         goToView('form');
         return;
@@ -883,16 +989,13 @@
 
       const microImage = findImage(doc, sourceUrl);
 
-      const microIngredients = [...doc.querySelectorAll('[itemprop="recipeIngredient"], [itemprop="ingredients"]')]
-        .map(el => el.textContent.replace(/\s+/g, ' ').trim())
-        .filter(Boolean);
-
-      const microInstructions = [...doc.querySelectorAll('[itemprop="recipeInstructions"] li, [itemprop="recipeInstructions"] p, [itemprop="recipeInstructions"]')]
-        .map(el => el.textContent.replace(/\s+/g, ' ').trim())
-        .filter((val, idx, arr) => val && arr.indexOf(val) === idx);
+      const parsed = parseHtmlRecipe(doc);
+      const microIngredients = parsed.ingredients;
+      const microInstructions = parsed.instructions;
+      document.getElementById('fVideo').value = findVideo(doc, sourceUrl);
 
       if (microIngredients.length > 0 || microInstructions.length > 0) {
-        document.getElementById('fTitle').value = microTitle || 'Importeret opskrift';
+        document.getElementById('fTitle').value = parsed.title || microTitle || 'Importeret opskrift';
         document.getElementById('fSource').value = sourceUrl || '';
         document.getElementById('fImage').value = microImage;
         document.getElementById('fIngredients').value = microIngredients.join('\n');
