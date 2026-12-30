@@ -283,6 +283,10 @@
     .step-list li { margin-bottom: 12px; line-height: 1.55; }
     .ing-list li.group, .step-list li.group { font-weight: 700; margin-top: 16px; }
     .step-list li.group { list-style: none; counter-increment: list-item 0; margin-left: -20px; }
+    .wake { display: flex; align-items: center; gap: 10px; margin: 14px 0; cursor: pointer; font-weight: 600; }
+    .wake input { appearance: none; width: 44px; height: 26px; margin: 0; flex: none; border-radius: 13px; cursor: pointer;
+      background: radial-gradient(circle at 13px 13px, #fff 10px, transparent 11px) #9ca3af; }
+    .wake input:checked { background: radial-gradient(circle at 31px 13px, #fff 10px, transparent 11px) var(--primary); }
     .video { width: 100%; aspect-ratio: 16 / 9; border: 0; margin-bottom: 16px; }
 
     .detail-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
@@ -556,7 +560,37 @@
       el.textContent = text;
     }
 
+    // ====== HOLD SKÆRMEN TÆNDT ======
+    let keepAwake = false;
+    let wakeLock = null;
+
+    async function setKeepAwake(on) {
+      keepAwake = on;
+      if (!on) {
+        await wakeLock?.release().catch(() => {});
+        wakeLock = null;
+        return;
+      }
+      try {
+        const lock = await navigator.wakeLock.request('screen');
+        if (!keepAwake) return lock.release();
+        wakeLock?.release().catch(() => {});
+        wakeLock = lock;
+      } catch {
+        keepAwake = false;
+        const box = document.getElementById('wakeToggle');
+        if (box) box.checked = false;
+        showToast('Kunne ikke holde skærmen tændt (strømsparetilstand?)');
+      }
+    }
+
+    // Browseren slipper låsen, når man skifter app; tag den igen ved retur
+    document.addEventListener('visibilitychange', () => {
+      if (keepAwake && document.visibilityState === 'visible') setKeepAwake(true);
+    });
+
     function goToView(name) {
+      if (name !== 'detail') setKeepAwake(false);
       document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
       document.getElementById('view-' + name).classList.add('active');
 
@@ -761,6 +795,10 @@
           <button onclick="changeServings(1)">+</button>
         </div>
 
+        ${'wakeLock' in navigator ? `<label class="wake">
+          <input id="wakeToggle" type="checkbox" role="switch" ${keepAwake ? 'checked' : ''} onchange="setKeepAwake(this.checked)" />
+          Hold skærmen tændt
+        </label>` : ''}
         <h3>Ingredienser</h3>
         <ul class="ing-list">${ingredients || '<li style="color:var(--muted)">Ingen ingredienser angivet.</li>'}</ul>
 
