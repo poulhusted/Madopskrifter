@@ -136,6 +136,12 @@
       color: #fff;
     }
 
+    /* Sortering og visning */
+    .list-tools { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
+    .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--card); }
+    .seg button { border: none; background: none; padding: 8px 14px; font-size: 0.85rem; font-weight: 600; color: var(--muted); cursor: pointer; }
+    .seg button[aria-pressed="true"] { background: var(--primary-soft); color: var(--primary-hover); }
+
     /* Grid */
     .grid {
       display: grid;
@@ -186,6 +192,14 @@
       gap: 10px;
       margin-top: auto;
     }
+
+    /* Listevisning */
+    .grid.list { grid-template-columns: 1fr; gap: 8px; }
+    .grid.list .card { flex-direction: row; align-items: center; border-radius: 12px; }
+    .grid.list .card-img { width: 72px; height: 72px; flex: none; font-size: 1.6rem; }
+    .grid.list .card-body { padding: 8px 12px; min-width: 0; gap: 4px; }
+    .grid.list .card-title { font-size: 0.98rem; min-width: 0; overflow-wrap: anywhere; }
+    .grid.list .card-meta { margin-top: 0; gap: 4px 10px; }
 
     .empty-state {
       text-align: center;
@@ -374,6 +388,16 @@
         <input id="searchInput" type="search" placeholder="Søg efter opskrift eller ingrediens…" />
       </div>
       <div id="categoryChips" class="chips"></div>
+      <div class="list-tools">
+        <div class="seg" role="group" aria-label="Sortering">
+          <button type="button" data-sort="new" onclick="setSort('new')">Nyeste</button>
+          <button type="button" data-sort="az" onclick="setSort('az')">A–Å</button>
+        </div>
+        <div class="seg" role="group" aria-label="Visning">
+          <button type="button" data-layout="cards" onclick="setLayout('cards')">Kort</button>
+          <button type="button" data-layout="list" onclick="setLayout('list')">Liste</button>
+        </div>
+      </div>
       <div id="recipeGrid" class="grid"></div>
     </section>
 
@@ -511,11 +535,15 @@
     let currentRecipe = null;
     let currentServings = 4;
 
+    let sortOrder = readPref('sortOrder', 'new');
+    let listLayout = readPref('listLayout', 'cards');
+
     const CATEGORIES = ['Alle', 'Aftensmad', 'Frokost', 'Morgenmad', 'Dessert & Bagværk', 'Salat & Tilbehør', 'Drikke'];
 
     // ====== INITIALISERING ======
     window.addEventListener('DOMContentLoaded', () => {
       renderChips();
+      renderListTools();
       document.getElementById('searchInput').addEventListener('input', renderList);
       document.getElementById('recipeForm').addEventListener('submit', saveRecipe);
       document.getElementById('loginForm').addEventListener('submit', login);
@@ -722,6 +750,30 @@
       ).join('');
     }
 
+    // ====== SORTERING OG VISNING (huskes på den enkelte enhed) ======
+    function readPref(key, fallback) {
+      try { return localStorage.getItem(key) || fallback; } catch { return fallback; }
+    }
+    function savePref(key, value) {
+      try { localStorage.setItem(key, value); } catch {}
+    }
+    function setSort(value) {
+      sortOrder = value;
+      savePref('sortOrder', value);
+      renderListTools();
+      renderList();
+    }
+    function setLayout(value) {
+      listLayout = value;
+      savePref('listLayout', value);
+      renderListTools();
+      renderList();
+    }
+    function renderListTools() {
+      document.querySelectorAll('[data-sort]').forEach(b => b.setAttribute('aria-pressed', b.dataset.sort === sortOrder));
+      document.querySelectorAll('[data-layout]').forEach(b => b.setAttribute('aria-pressed', b.dataset.layout === listLayout));
+    }
+
     function renderList() {
       const q = document.getElementById('searchInput').value.trim().toLowerCase();
       const grid = document.getElementById('recipeGrid');
@@ -736,6 +788,12 @@
         }
         return true;
       });
+
+      // recipes er allerede hentet med nyeste først
+      if (sortOrder === 'az') {
+        filtered.sort((a, b) => (a.title || '').localeCompare(b.title || '', 'da'));
+      }
+      grid.classList.toggle('list', listLayout === 'list');
 
       if (!filtered.length) {
         grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">
