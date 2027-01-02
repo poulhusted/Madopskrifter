@@ -565,10 +565,15 @@
       const params = new URLSearchParams(location.search);
       if (!params.has('import')) return;
       // Nogle apps deler titel + link, så find selve linket i teksten
-      const link = params.get('import').match(/https?:\/\/\S+/i)?.[0];
+      let shared = params.get('import');
+      // Genveje kan kode adressen to gange (https%3A%2F%2F…)
+      if (/https?%3A/i.test(shared)) {
+        try { shared = decodeURIComponent(shared); } catch {}
+      }
+      const link = shared.match(/https?:\/\/\S+/i)?.[0];
       // Fjern parameteren, så en genindlæsning ikke importerer igen
       history.replaceState(null, '', location.pathname);
-      if (!link) return showToast('Der var intet link i det delte');
+      if (!link) return alert('Der var intet link i det delte. Appen modtog: "' + shared.slice(0, 200) + '"');
       goToView('import');
       document.getElementById('importUrl').value = link;
       importFromUrl();
